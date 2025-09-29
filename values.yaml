@@ -1,0 +1,191 @@
+# the minimum number of replicas to maintain at all times
+replicas: 10
+
+image:
+  repository: "gcr.io/example/coolkit"
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+# the minimum amount of pods available at all times
+minAvailable: 50%
+
+# the default namespace used to deploy the micro-service
+namespace: "coolkit"
+
+# the resources required to operate an instance of the micro-service
+resources:
+  # the resources to request when a new instance is created
+  requests:
+    # the initial CPU when a new instance is created
+    cpu: 2000m
+    # the initial memory when a new instance is created
+    memory: 4096Mi
+    # # the initial ephemeral-storage when a new instance is created
+    # ephemeral-storage: 0
+  # the maximum resources allowed to be consumed by the instance of the micro-service
+  limits:
+    # the maximum CPU that the instance is allowed to consume
+    cpu: 2000m
+    # the maximum memory that the instance is allowed to consume
+    memory: 4096Mi
+
+# the service used to expose ports associated with the pod within the cluster
+# NOTE: at least on port defined in the ports section must be have the service enabled
+service:
+  # a value indicating whether or not the service is enabled
+  enabled: true
+  # the type of the service
+  type: ClusterIP
+
+# the ports that should be exposed within the pod to the primary container
+# NOTE: this allows for communication between containers within the same pod
+ports:
+  # the name of the port
+  - name: http
+    # a value indicating whether or not the port is enabled
+    enabled: true
+    # the port to expose to the pod
+    port: 8080
+    # the protocol of the port
+    protocol: TCP
+    # the service used to expose the port within the cluster to the pod
+    # NOTE: this allows for communication between pods within the same cluster
+    service:
+      # a value indicating whether or not the port is exposed by the service
+      enabled: true
+      # the port for the service, which may differ from the pod port
+      # DEFAULT: the default is to use the same port as the pod port
+      port: {}
+
+# the configuration of the metrics endpoint used by prometheus
+metrics:
+  # a value indicating whether or not the prometheus metrics endpoint is enabled
+  enabled: true
+  # the path to the metrics endpoint
+  path: /metrics
+  # the port used to expose the metrics endpoint
+  port: 2345
+
+# the probes used by kubernetes to detect when a pod is ready or still responding
+probe:
+  # the probe used to determine if a pod is ready to receive traffic
+  readiness:
+    http:
+      # a value indicating whether or not the readiness probe is enabled
+      enabled: true
+      # the path used by kubernetes to detect readiness, which should return a 200 OK if the pod is ready
+      path: /healthz
+      # the port used to access the readiness probe
+      port: probe
+    # the number of seconds to wait before checking for readiness
+    initialDelaySeconds: 0
+    # the number of seconds to wait between readiness checks
+    periodSeconds: 3
+    # the number of seconds to wait before assuming the readiness probe has failed
+    timeoutSeconds: 3
+    # the number of successful responses required to consider the service is ready
+    successThreshold: 1
+    # the number of attempts to make before restarting the pod
+    failureThreshold: 10
+
+  # the probe used to determine if a pod is still responding
+  liveness:
+    http:
+      # a value indicating whether or not the liveness probe is enabled
+      enabled: true
+      # the path used by kubernetes to detect liveness, which should return a 200 OK if the pod is still responding
+      path: /healthz
+      # the port used to access the liveness probe
+      port: probe
+    # the number of seconds to wait before checking for liveness
+    initialDelaySeconds: 0
+    # the number of seconds to wait between readiness checks
+    periodSeconds: 10
+    # the number of seconds to wait before assuming the liveness probe has failed
+    timeoutSeconds: 3
+    # the number of attempts to make before restarting the pod
+    failureThreshold: 3
+
+  # the probe used to deal with applications that might require an additional startup time on their first initialization
+  # all other probes are disabled if a startup probe is provided, until it succeeds
+  startup:
+    http:
+      # a value indicating whether or not the startup probe is enabled
+      enabled: true
+      # the path used by kubernetes to detect startup, which should return a 200 OK if the pod is still responding
+      path: /healthz
+      # the port used to access the liveness probe
+      port: probe
+    # the number of seconds to wait before checking for startup
+    initialDelaySeconds: 0
+    # the number of seconds to wait between startup checks
+    periodSeconds: 10
+    # the number of seconds to wait after which the probe times out
+    timeoutSeconds: 3
+    # the number of attempts to make before restarting the pod
+    failureThreshold: 12
+
+# the configuration for the keda pod autoscaler
+autoscaling:
+  # a value indicating whether or not to enable the keda pod autoscaler
+  enabled: true
+  # the minumum number of replicas allowed for the service
+  minReplicas: 10
+  # the maximum number of replicas allowed for the service
+  maxReplicas: 100
+  # the url of the scaler endpoint used to estimate the number of replicas required
+  endpoint: "http://scaler.production.svc.cluster.local/estimate/coolkit"
+  # the location to access the value of the payload. 
+  valueLocation: 'component.coolkit.autoscaling.value'
+
+# the configuration for the optional cloudsqlProxy sidecar
+cloudsqlProxy:
+  # the value indicating whether or not the resulting pod should have a cloudsqlProxy sidecar container
+  enabled: false
+  # the target managed database, possible values: [gcp.cloudsql.postgres, gcp.cloudsql.postgres]
+  provider: gcp.cloudsql.postgres
+  # reference to global configmap for all cloudsqlproxies
+  cloudsqlInstanceConfigMap: "cloudsql-instance-map"
+  # reference to global configmap for all cloudsqlproxies
+  cloudsqlInstanceAlias: "default-main"
+  # the port cloudsqlProxy will use to serve database requests within the pod
+  dbPort: "5432"
+  # the resources required to operate an instance of cloudsqlProxy
+  resources:
+    # the resources to request when a new instance is created
+    requests:
+      # the initial CPU when a new instance is created
+      cpu: 30m
+      # the initial memory when a new instance is created
+      memory: 60Mi
+      # the initial ephemeral-storage when a new instance is created
+      ephemeral-storage: 32Ki
+  # configured cloudsqlProxy's use of Private IP
+  privateIp:
+    # the value indicating cloudsqlProxy to use private IP within VPC
+    enabled: true
+  #log level of the proxy sidecar
+  log:
+    #verbose log mode control
+    verbose:
+      enabled: false
+  #allow auto iam login from the service account identity
+  autoIamLogin:
+    enabled: true
+
+
+# The Pool configuration used to deploy pods to specific Node Pools
+# Node Affinity Pool option mentioned here:
+#
+nodeAffin:
+  pools:
+    - spot
+
+# the general configuration of the application primary container
+app:
+  # additional environment variables to include
+  env: []
+  # additional volumes to includes
+  volumes: []
+  # additional volume mounts to include on the primary container
+  mounts: []    

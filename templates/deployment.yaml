@@ -1,0 +1,183 @@
+{{- $serviceAccountName := include "micro-service.serviceAccountName" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Values.namespace }}
+  annotations:
+    meta.helm.sh/release-name: {{ .Release.Name }}
+    meta.helm.sh/release-namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ include "micro-service.chart" . }}
+spec:
+  replicas: {{ $replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Release.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: {{ .Values.metrics.enabled | quote }}
+        prometheus.io/port: {{ .Values.metrics.port | quote }}
+        prometheus.io/path: {{ .Values.metrics.path | quote }}
+      labels:
+        type: micro-service
+        app.kubernetes.io/name: {{ .Release.Name }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      serviceAccountName: {{ $serviceAccountName }}
+      nodeSelector:
+        iam.gke.io/gke-metadata-server-enabled: "true"
+      securityContext:
+        fsGroup: 2000
+      containers:
+      - name: {{ .Release.Name }}
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        ports:
+        {{- range .Values.ports }}
+        {{- if .enabled }}
+        - name: {{ required "ports[].name is required" .name }}
+          containerPort: {{ required "ports[].port is required" .port }}
+          protocol: {{ required "ports[].protocol is required" .protocol }}
+        {{- end }}
+        {{- end }}
+        {{- if .Values.probe.liveness.http.enabled  }}
+        livenessProbe:
+          initialDelaySeconds: {{ .Values.probe.liveness.initialDelaySeconds }}
+          periodSeconds: {{ .Values.probe.liveness.periodSeconds }}
+          timeoutSeconds: {{ .Values.probe.liveness.timeoutSeconds }}
+          failureThreshold: {{ .Values.probe.liveness.failureThreshold }}
+          {{- if .Values.probe.liveness.http.enabled }}
+          httpGet:
+            path: {{ .Values.probe.liveness.http.path }}
+            port: {{ .Values.probe.liveness.http.port }}
+          {{- end }}
+        {{- end }}
+        {{- if .Values.probe.readiness.http.enabled }}
+        readinessProbe:
+          initialDelaySeconds: {{ .Values.probe.readiness.initialDelaySeconds }}
+          periodSeconds: {{ .Values.probe.readiness.periodSeconds }}
+          timeoutSeconds: {{ .Values.probe.readiness.timeoutSeconds }}
+          successThreshold: {{ .Values.probe.readiness.successThreshold }}
+          failureThreshold: {{ .Values.probe.readiness.failureThreshold }}
+          {{- if .Values.probe.readiness.http.enabled }}
+          httpGet:
+            path: {{ .Values.probe.readiness.http.path }}
+            port: {{ .Values.probe.readiness.http.port }}
+          {{- end }}
+         {{- end }}
+        {{- if .Values.probe.startup.http.enabled }}
+        startupProbe:
+          initialDelaySeconds: {{ .Values.probe.startup.initialDelaySeconds }}
+          periodSeconds: {{ .Values.probe.startup.periodSeconds }}
+          timeoutSeconds: {{ .Values.probe.startup.timeoutSeconds }}
+          failureThreshold: {{ .Values.probe.startup.failureThreshold }}
+          {{- if .Values.probe.startup.http.enabled }}
+          httpGet:
+            path: {{ .Values.probe.startup.http.path }}
+            port: {{ .Values.probe.startup.http.port }}
+          {{- end }}
+        {{- end }}
+        {{- if .Values.mpa.enabled }}
+        resources:
+          limits:
+            cpu: {{ .Values.resources.limits.cpu }}
+          requests:
+            cpu: {{ .Values.resources.requests.cpu }}
+        {{- else }}
+        resources: {{ toYaml .Values.resources | trim | nindent 10 }}
+        {{- end }}
+        {{- .Values.app.mounts}}
+        env:
+          - name: KUBE__RELEASENAME
+            value: {{ .Release.Name | quote }}
+          - name: KUBE__NAMESPACE
+            value: {{ .Release.Namespace | quote }}
+          {{- with .Values.app.env }}
+          {{- toYaml . | trim | nindent 10 }}
+          {{- end }}
+      {{- end}}
+      {{- end}}
+      {{- end}}
+      {{- if .Values.cloudsqlProxy.enabled }}
+      initContainers:
+      {{- end}}
+        {{- if .Values.cloudsqlProxy.enabled}}
+        - name: cloud-sql-proxy
+          restartPolicy: Always
+          {{- if eq .Values.cloudsqlProxy.provider "gcp.cloudsql.postgres" }}
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.11.0-alpine
+          {{ else if eq .Values.cloudsqlProxy.provider "gcp.alloydb.postgres" }}
+          image: us.gcr.io/alloydb-connectors/alloydb-auth-proxy:1.11-alpine
+          {{- end }}
+          args:
+            - "$(CLOUDSQL_INSTANCE_NAME)"
+            {{- if .Values.cloudsqlProxy.cloudsqlInstanceAlias}}
+            - "$(CLOUDSQL_INSTANCE_NAME)"
+            {{- end}}
+            - {{ printf "--port=%s" .Values.cloudsqlProxy.dbPort}}
+            {{- if and (.Values.cloudsqlProxy.privateIp.enabled) (eq .Values.cloudsqlProxy.provider "gcp.cloudsql.postgres")}}
+            - "--private-ip"
+            {{- end}}
+            {{- if not .Values.cloudsqlProxy.log.verbose.enabled}}
+            - "--quiet"
+            {{- end}}
+            - "--max-sigterm-delay=29s"
+            - "--structured-logs"
+            - "--health-check"
+            - "--http-address=0.0.0.0"
+            {{- if .Values.cloudsqlProxy.autoIamLogin.enabled}}
+            - "--auto-iam-authn"
+            {{- end}}
+          env:
+          - name: CLOUDSQL_INSTANCE_NAME
+            valueFrom:
+              configMapKeyRef:
+                name: {{ .Values.cloudsqlProxy.cloudsqlInstanceConfigMap}}
+                key: {{ .Values.cloudsqlProxy.cloudsqlInstanceAlias}}
+          livenessProbe:
+            httpGet:
+              path: /liveness
+              port: 2345
+            initialDelaySeconds: 3
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 1
+          readinessProbe:
+            httpGet:
+              path: /readiness
+              port: 2345
+            initialDelaySeconds: 3
+            periodSeconds: 60
+            timeoutSeconds: 5
+            successThreshold: 1
+            failureThreshold: 1
+          startupProbe:
+            httpGet:
+              path: /readiness
+              port: 2345
+            initialDelaySeconds: 0
+            periodSeconds: 10
+            timeoutSeconds: 5
+            successThreshold: 1
+            failureThreshold: 40
+          securityContext:
+            runAsNonRoot: true
+          resources: {{ toYaml .Values.cloudsqlProxy.resources | trim | nindent 12 }}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: pool
+                operator: In
+                values:
+                {{- range .Values.nodeAffin.pools }}
+                {{ print "- " . }}
+                {{- end }}
+      {{- end }}          
